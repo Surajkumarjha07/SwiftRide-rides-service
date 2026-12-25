@@ -11,6 +11,8 @@ async function sendProducerMessage(topic: string, value: {}) {
         
     } catch (error) {
         console.log(`error in sending ${topic}: ${error}`);
+        // the caller must know, so it does not report success for an event nobody will get
+        throw new Error("Could not send the event, try again!");
     }
 }
 
