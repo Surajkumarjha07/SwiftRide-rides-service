@@ -18,24 +18,12 @@ var kafka = new Kafka({
 var kafkaClient_default = kafka;
 
 // src/kafka/consumerInIt.ts
-var rideRequestConsumer = kafkaClient_default.consumer({ groupId: "ride-request-group" });
-var fetchCaptainConsumer = kafkaClient_default.consumer({ groupId: "fetch-captains-group" });
-var rideAcceptConsumer = kafkaClient_default.consumer({ groupId: "ride-accepted-group" });
-var rideCompletedConsumer = kafkaClient_default.consumer({ groupId: "ride-completed-group" });
 var rideCancelledConsumer = kafkaClient_default.consumer({ groupId: "ride-cancelled-group-ride" });
-var no_captain_consumer = kafkaClient_default.consumer({ groupId: "no-captain-group" });
 var payment_settled_consumer = kafkaClient_default.consumer({ groupId: "payment-settled-group" });
-var captain_not_assigned = kafkaClient_default.consumer({ groupId: "captain-not-assigned" });
 async function consumerInit() {
   await Promise.all([
-    rideRequestConsumer.connect(),
-    fetchCaptainConsumer.connect(),
-    rideAcceptConsumer.connect(),
-    rideCompletedConsumer.connect(),
     rideCancelledConsumer.connect(),
-    no_captain_consumer.connect(),
-    payment_settled_consumer.connect(),
-    captain_not_assigned.connect()
+    payment_settled_consumer.connect()
   ]);
 }
 
@@ -44,145 +32,8 @@ import { PrismaClient } from "@prisma/client";
 var prisma = new PrismaClient();
 var database_default = prisma;
 
-// src/kafka/handlers/captainNotAssigned.handler.ts
-import { rideStatus } from "@prisma/client";
-async function captainNotAssignedHandler({ message }) {
-  try {
-    const { rideData } = JSON.parse(message.value.toString());
-    const { rideId } = rideData;
-    if (!rideId) {
-      throw new Error("rideId not available");
-    }
-    await database_default.rides.update({
-      where: {
-        rideId
-      },
-      data: {
-        status: rideStatus.unassigned
-      }
-    });
-  } catch (error) {
-    throw new Error("Error in captain-not-assigned handler: " + error.message);
-  }
-}
-var captainNotAssigned_handler_default = captainNotAssignedHandler;
-
-// src/kafka/consumers/captainNotAssigned.consumer.ts
-async function captainNotAssigned() {
-  try {
-    await captain_not_assigned.subscribe({ topic: "no-captain-assigned", fromBeginning: true });
-    await captain_not_assigned.run({
-      eachMessage: captainNotAssigned_handler_default
-    });
-  } catch (error) {
-    throw new Error("Error in captain-not-assigned consumer: " + error.message);
-  }
-}
-var captainNotAssigned_consumer_default = captainNotAssigned;
-
-// src/kafka/handlers/captainNotFound.handler.ts
-import { rideStatus as rideStatus2 } from "@prisma/client";
-async function captainNotFoundHandler({ message }) {
-  try {
-    const { rideData } = JSON.parse(message.value.toString());
-    const { rideId } = rideData;
-    console.log("no captain found!");
-    await database_default.rides.updateMany({
-      where: {
-        rideId
-      },
-      data: {
-        status: rideStatus2.unassigned
-      }
-    });
-  } catch (error) {
-    if (error instanceof Error) {
-      console.log("Error in captain-not-found handler: " + error.message);
-    }
-  }
-}
-var captainNotFound_handler_default = captainNotFoundHandler;
-
-// src/kafka/consumers/captainNotFound.consumer.ts
-async function captainNotFound() {
-  try {
-    await no_captain_consumer.subscribe({ topic: "no-captain-found-notify-ride", fromBeginning: true });
-    await no_captain_consumer.run({
-      eachMessage: captainNotFound_handler_default
-    });
-  } catch (error) {
-    if (error instanceof Error) {
-      throw new Error("Error in no-captain-found consumer: " + error.message);
-    }
-  }
-}
-var captainNotFound_consumer_default = captainNotFound;
-
-// src/kafka/producerInIt.ts
-import { Partitioners } from "kafkajs";
-var producer = kafkaClient_default.producer({
-  createPartitioner: Partitioners.LegacyPartitioner
-});
-var producerInit = async () => {
-  await producer.connect();
-};
-
-// src/kafka/producers/producerTemplate.ts
-async function sendProducerMessage(topic, value) {
-  try {
-    await producer.send({
-      topic,
-      messages: [{ value: JSON.stringify(value) }]
-    });
-    console.log(`${topic} sent`);
-  } catch (error) {
-    console.log(`error in sending ${topic}: ${error}`);
-  }
-}
-var producerTemplate_default = sendProducerMessage;
-
-// src/kafka/handlers/getRideRequest.handler.ts
-import { rideStatus as rideStatus3 } from "@prisma/client";
-async function getRideRequestHandler({ message }) {
-  const { rideData } = JSON.parse(message.value.toString());
-  try {
-    await database_default.rides.create({
-      data: {
-        fare: Math.round(Number(rideData.fare)),
-        status: rideStatus3.pending,
-        destination: rideData.destination,
-        destination_latitude: Number(rideData.destination_latitude),
-        destination_longitude: Number(rideData.destination_longitude),
-        pickUpLocation: rideData.pickUpLocation,
-        pickUpLocation_latitude: Number(rideData.pickUpLocation_latitude),
-        pickUpLocation_longitude: Number(rideData.pickUpLocation_longitude),
-        rideId: rideData.rideId,
-        userId: rideData.userId,
-        vehicle: rideData.vehicle
-      }
-    });
-  } catch (error) {
-    console.log("error in saving ride data!", error);
-  }
-  await producerTemplate_default("get-captains", rideData);
-}
-var getRideRequest_handler_default = getRideRequestHandler;
-
-// src/kafka/consumers/getRideRequest.consumer.ts
-async function getRideRequest() {
-  try {
-    await rideRequestConsumer.subscribe({ topic: "ride-request", fromBeginning: true });
-    await rideRequestConsumer.run({
-      eachMessage: getRideRequest_handler_default
-    });
-  } catch (error) {
-    console.log("error in getting ride request: ", error);
-  }
-}
-var getRideRequest_consumer_default = getRideRequest;
-
 // src/kafka/handlers/paymenSettled.handler.ts
-import { paymentStatus, rideStatus as rideStatus4 } from "@prisma/client";
+import { paymentStatus, rideStatus } from "@prisma/client";
 async function paymentSettledHandler({ message }) {
   try {
     const { rideId } = JSON.parse(message.value.toString());
@@ -191,7 +42,7 @@ async function paymentSettledHandler({ message }) {
         rideId
       },
       data: {
-        status: rideStatus4.completed,
+        status: rideStatus.completed,
         payment_status: paymentStatus.success
       }
     });
@@ -218,52 +69,25 @@ async function paymentSettled() {
 }
 var paymentSettled_consumer_default = paymentSettled;
 
-// src/kafka/handlers/rideAccepted.handler.ts
-import { rideStatus as rideStatus5 } from "@prisma/client";
-async function rideAcceptedHandler({ message }) {
-  const { captainId, rideData } = JSON.parse(message.value.toString());
-  const { rideId, vehicle, vehicle_number } = rideData;
-  await database_default.rides.updateMany({
-    where: { rideId, status: rideStatus5.pending },
-    data: {
-      captainId,
-      status: rideStatus5.assigned,
-      vehicle,
-      vehicle_number
-    }
-  });
-  await producerTemplate_default("ride-confirmed", { captainId, rideData });
-}
-var rideAccepted_handler_default = rideAcceptedHandler;
-
-// src/kafka/consumers/rideAccepted.consumer.ts
-async function rideAccepted() {
-  try {
-    await rideAcceptConsumer.subscribe({ topic: "ride-accepted", fromBeginning: true });
-    await rideAcceptConsumer.run({
-      eachMessage: rideAccepted_handler_default
-    });
-  } catch (error) {
-    console.log("error in accepting ride: ", error);
-  }
-}
-var rideAccepted_consumer_default = rideAccepted;
-
 // src/kafka/handlers/rideCancelled.handler.ts
-import { rideStatus as rideStatus6 } from "@prisma/client";
+import { rideStatus as rideStatus2 } from "@prisma/client";
 async function rideCancelledHandler({ message }) {
   try {
-    const rideData = JSON.parse(message.value.toString());
-    const { rideId } = rideData;
+    const { rideData } = JSON.parse(message.value.toString());
+    const rideId = rideData?.rideId;
+    if (!rideId) {
+      console.error("ride-cancelled message skipped: rideId is missing");
+      return;
+    }
     await database_default.rides.updateMany({
       where: {
         rideId,
         status: {
-          in: [rideStatus6.pending, rideStatus6.assigned]
+          in: [rideStatus2.pending, rideStatus2.assigned]
         }
       },
       data: {
-        status: rideStatus6.cancelled
+        status: rideStatus2.cancelled
       }
     });
   } catch (error) {
@@ -295,11 +119,12 @@ async function kafkaInit() {
   console.log("Admin connecting...");
   await admin.connect();
   console.log("Admin connected...");
-  const topics = ["no-captain-assigned", "no-captain-found-notify-ride", "ride-request", "payment-settled", "ride-accepted", "ride-cancelled"];
+  const topics = ["payment-settled", "ride-cancelled"];
   const existingTopics = await admin.listTopics();
   const topicsToCreate = topics.filter((t) => !existingTopics.includes(t));
   if (topicsToCreate.length > 0) {
     await admin.createTopics({
+      waitForLeaders: true,
       topics: topicsToCreate.map((t) => ({ topic: t, numPartitions: 1 }))
     });
   }
@@ -308,35 +133,262 @@ async function kafkaInit() {
 }
 var kafkaAdmin_default = kafkaInit;
 
+// src/kafka/producerInIt.ts
+import { Partitioners } from "kafkajs";
+var producer = kafkaClient_default.producer({
+  createPartitioner: Partitioners.LegacyPartitioner,
+  // fail quickly, as requests wait for the send
+  retry: { initialRetryTime: 300, retries: 3 }
+});
+var producerInit = async () => {
+  await producer.connect();
+};
+
 // src/kafka/index.kafka.ts
+var MAX_RETRIES = 5;
+var RETRY_DELAY = 5e3;
 var startKafka = async () => {
-  try {
-    await kafkaAdmin_default();
-    console.log("Consumer initialization...");
-    await consumerInit();
-    console.log("Consumer initialized...");
-    console.log("Producer initialization...");
-    await producerInit();
-    console.log("Producer initializated");
-    await getRideRequest_consumer_default();
-    await rideAccepted_consumer_default();
-    await rideCancelled_consumer_default();
-    await captainNotFound_consumer_default();
-    await paymentSettled_consumer_default();
-    await captainNotAssigned_consumer_default();
-  } catch (error) {
-    console.log("error in initializing kafka: ", error);
+  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      await kafkaAdmin_default();
+      console.log("Consumer initialization...");
+      await consumerInit();
+      console.log("Consumer initialized...");
+      console.log("Producer initialization...");
+      await producerInit();
+      console.log("Producer initialized");
+      await rideCancelled_consumer_default();
+      await paymentSettled_consumer_default();
+      console.log("Kafka initialized successfully.");
+      return;
+    } catch (error) {
+      console.error(
+        `Kafka initialization failed (${attempt}/${MAX_RETRIES})`,
+        error
+      );
+      if (attempt === MAX_RETRIES) {
+        console.error("Maximum retry attempts reached.");
+        throw error;
+      }
+      console.log(`Retrying in ${RETRY_DELAY / 1e3} seconds...`);
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY));
+    }
   }
 };
 var index_kafka_default = startKafka;
 
+// src/routes/internal.routes.ts
+import { Router } from "express";
+
+// src/controllers/createRide.controller.ts
+import { rideStatus as rideStatus3 } from "@prisma/client";
+
+// src/utils/internalPost.ts
+var ServiceError = class extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+};
+async function internalPost(url, body, timeoutMs = 1e4) {
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+  } catch (error) {
+    console.log(`${url} unreachable: `, error.message);
+    throw new ServiceError(503, "Service is unavailable, try again!");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    console.log(`${url} failed with ${response.status}: ${data.message}`);
+    const clientError = response.status >= 400 && response.status < 500;
+    throw new ServiceError(clientError ? response.status : 502, clientError && data.message ? data.message : "Something went wrong, try again!");
+  }
+  return data;
+}
+var internalPost_default = internalPost;
+
+// src/utils/rideServiceUrls.ts
+function captainServiceUrl(path) {
+  const host = process.env.CAPTAIN_SERVICE_HOST || "localhost";
+  const port = process.env.CAPTAIN_SERVICE_PORT || "4002";
+  return `http://${host}:${port}${path}`;
+}
+
+// src/controllers/createRide.controller.ts
+async function handleCreateRide(req, res) {
+  try {
+    const { rideData } = req.body ?? {};
+    if (!rideData?.rideId || !rideData?.userId) {
+      res.status(400).json({
+        message: "ride data is missing!"
+      });
+      return;
+    }
+    const existing = await database_default.rides.findUnique({ where: { rideId: rideData.rideId } });
+    const canRetry = existing?.status === rideStatus3.pending || existing?.status === rideStatus3.unassigned;
+    if (existing && (existing.userId !== rideData.userId || !canRetry)) {
+      res.status(409).json({
+        message: "ride already requested!"
+      });
+      return;
+    }
+    const ride = {
+      fare: Math.round(Number(rideData.fare)),
+      status: rideStatus3.pending,
+      destination: rideData.destination,
+      destination_latitude: Number(rideData.destination_latitude),
+      destination_longitude: Number(rideData.destination_longitude),
+      pickUpLocation: rideData.pickUpLocation,
+      pickUpLocation_latitude: Number(rideData.pickUpLocation_latitude),
+      pickUpLocation_longitude: Number(rideData.pickUpLocation_longitude),
+      rideId: rideData.rideId,
+      userId: rideData.userId,
+      vehicle: rideData.vehicle
+    };
+    await database_default.rides.upsert({
+      where: { rideId: rideData.rideId },
+      create: ride,
+      update: ride
+    });
+    let captainsFound;
+    try {
+      ({ captainsFound } = await internalPost_default(captainServiceUrl("/internal/find-captains"), { rideData }));
+    } catch (error) {
+      await markUnassigned(rideData.rideId);
+      throw error;
+    }
+    if (captainsFound === 0) {
+      await markUnassigned(rideData.rideId);
+    }
+    res.status(200).json({ captainsFound });
+  } catch (error) {
+    console.log("error in creating ride: ", error.message);
+    const status = error instanceof ServiceError ? error.status : 500;
+    res.status(status).json({
+      message: "Could not request the ride!"
+    });
+  }
+}
+async function markUnassigned(rideId) {
+  await database_default.rides.updateMany({
+    where: { rideId, status: rideStatus3.pending },
+    data: { status: rideStatus3.unassigned }
+  });
+}
+var createRide_controller_default = handleCreateRide;
+
+// src/controllers/acceptRide.controller.ts
+import { rideStatus as rideStatus4 } from "@prisma/client";
+
+// src/kafka/producers/producerTemplate.ts
+async function sendProducerMessage(topic, value) {
+  try {
+    await producer.send({
+      topic,
+      messages: [{ value: JSON.stringify(value) }]
+    });
+    console.log(`${topic} sent`);
+  } catch (error) {
+    console.log(`error in sending ${topic}: ${error}`);
+    throw new Error("Could not send the event, try again!");
+  }
+}
+var producerTemplate_default = sendProducerMessage;
+
+// src/controllers/acceptRide.controller.ts
+async function handleAcceptRide(req, res) {
+  try {
+    const { captainId, rideData } = req.body ?? {};
+    const rideId = rideData?.rideId;
+    if (!captainId || !rideId) {
+      res.status(400).json({
+        message: "captainId or rideId is missing!"
+      });
+      return;
+    }
+    const { count } = await database_default.rides.updateMany({
+      where: { rideId, status: rideStatus4.pending },
+      data: {
+        captainId,
+        status: rideStatus4.assigned,
+        vehicle: rideData.vehicle,
+        vehicle_number: rideData.vehicle_number
+      }
+    });
+    if (count === 0) {
+      res.status(409).json({
+        message: "ride is no longer available!"
+      });
+      return;
+    }
+    try {
+      await producerTemplate_default("ride-confirmed", { captainId, rideData });
+    } catch (error) {
+      await database_default.rides.updateMany({
+        where: { rideId, captainId, status: rideStatus4.assigned },
+        data: { captainId: null, status: rideStatus4.pending }
+      });
+      throw error;
+    }
+    res.status(200).json({
+      message: "ride assigned!"
+    });
+  } catch (error) {
+    console.log("error in accepting ride: ", error.message);
+    res.status(500).json({
+      message: "Could not accept the ride!"
+    });
+  }
+}
+var acceptRide_controller_default = handleAcceptRide;
+
+// src/controllers/unassignRide.controller.ts
+import { rideStatus as rideStatus5 } from "@prisma/client";
+async function handleUnassignRide(req, res) {
+  try {
+    const { rideId } = req.body ?? {};
+    if (!rideId) {
+      res.status(400).json({
+        message: "rideId is missing!"
+      });
+      return;
+    }
+    const { count } = await database_default.rides.updateMany({
+      where: { rideId, status: rideStatus5.pending },
+      data: { status: rideStatus5.unassigned }
+    });
+    res.status(200).json({ unassigned: count > 0 });
+  } catch (error) {
+    console.log("error in unassigning ride: ", error.message);
+    res.status(500).json({
+      message: "Could not update the ride!"
+    });
+  }
+}
+var unassignRide_controller_default = handleUnassignRide;
+
+// src/routes/internal.routes.ts
+var router = Router();
+router.post("/rides", createRide_controller_default);
+router.post("/rides/accept", acceptRide_controller_default);
+router.post("/rides/unassign", unassignRide_controller_default);
+var internal_routes_default = router;
+
 // src/index.ts
 dotenv.config();
 var app = express();
+app.use(express.json());
 app.get("/", (req, res) => {
   res.send("Hello! Suraj, I am ride-service");
 });
-index_kafka_default();
-app.listen(Number(process.env.PORT), "0.0.0.0", () => {
+app.use("/internal", internal_routes_default);
+await index_kafka_default();
+app.listen(Number(process.env.RIDE_SERVICE_PORT) || 4003, "0.0.0.0", () => {
   console.log("Ride service is running!");
 });
