@@ -230,14 +230,6 @@ async function handleCreateRide(req, res) {
       });
       return;
     }
-    const existing = await database_default.rides.findUnique({ where: { rideId: rideData.rideId } });
-    const canRetry = existing?.status === rideStatus3.pending || existing?.status === rideStatus3.unassigned;
-    if (existing && (existing.userId !== rideData.userId || !canRetry)) {
-      res.status(409).json({
-        message: "ride already requested!"
-      });
-      return;
-    }
     const ride = {
       fare: Math.round(Number(rideData.fare)),
       status: rideStatus3.pending,
@@ -251,11 +243,12 @@ async function handleCreateRide(req, res) {
       userId: rideData.userId,
       vehicle: rideData.vehicle
     };
-    await database_default.rides.upsert({
-      where: { rideId: rideData.rideId },
-      create: ride,
-      update: ride
-    });
+    if (!await claimRide(ride)) {
+      res.status(409).json({
+        message: "ride already requested!"
+      });
+      return;
+    }
     let captainsFound;
     try {
       ({ captainsFound } = await internalPost_default(captainServiceUrl("/internal/find-captains"), { rideData }));
@@ -274,6 +267,19 @@ async function handleCreateRide(req, res) {
       message: "Could not request the ride!"
     });
   }
+}
+async function claimRide(ride) {
+  try {
+    await database_default.rides.create({ data: ride });
+    return true;
+  } catch (error) {
+    if (error.code !== "P2002") throw error;
+  }
+  const { count } = await database_default.rides.updateMany({
+    where: { rideId: ride.rideId, userId: ride.userId, status: rideStatus3.unassigned },
+    data: ride
+  });
+  return count > 0;
 }
 async function markUnassigned(rideId) {
   await database_default.rides.updateMany({
