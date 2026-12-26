@@ -327,7 +327,10 @@ async function handleAcceptRide(req, res) {
         vehicle_number: rideData.vehicle_number
       }
     });
-    if (count === 0) {
+    const repeated = count === 0 && await database_default.rides.count({
+      where: { rideId, captainId, status: rideStatus4.assigned }
+    }) > 0;
+    if (count === 0 && !repeated) {
       res.status(409).json({
         message: "ride is no longer available!"
       });
