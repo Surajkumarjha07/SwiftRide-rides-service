@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import prisma from "../config/database.js";
-import { rideStatus } from "@prisma/client";
+import { Prisma, rideStatus } from "@prisma/client";
 import internalPost, { ServiceError } from "../utils/internalPost.js";
 import { captainServiceUrl } from "../utils/rideServiceUrls.js";
 
@@ -12,16 +12,6 @@ async function handleCreateRide(req: Request, res: Response) {
         if (!rideData?.rideId || !rideData?.userId) {
             res.status(400).json({
                 message: "ride data is missing!"
-            });
-            return;
-        }
-
-        const existing = await prisma.rides.findUnique({ where: { rideId: rideData.rideId } });
-        const canRetry = existing?.status === rideStatus.pending || existing?.status === rideStatus.unassigned;
-
-        if (existing && (existing.userId !== rideData.userId || !canRetry)) {
-            res.status(409).json({
-                message: "ride already requested!"
             });
             return;
         }
@@ -40,12 +30,13 @@ async function handleCreateRide(req: Request, res: Response) {
             vehicle: rideData.vehicle
         };
 
-        // upsert, so the user can confirm again after a failed attempt
-        await prisma.rides.upsert({
-            where: { rideId: rideData.rideId },
-            create: ride,
-            update: ride
-        });
+        // only one of several identical requests may search for captains
+        if (!await claimRide(ride)) {
+            res.status(409).json({
+                message: "ride already requested!"
+            });
+            return;
+        }
 
         let captainsFound: number;
 
@@ -69,6 +60,24 @@ async function handleCreateRide(req: Request, res: Response) {
             message: "Could not request the ride!"
         });
     }
+}
+
+// true for a new ride, or one whose earlier attempt ended unassigned
+async function claimRide(ride: Prisma.ridesCreateInput) {
+    try {
+        await prisma.rides.create({ data: ride });
+        return true;
+    } catch (error) {
+        // P2002: a ride with this rideId already exists
+        if ((error as { code?: string }).code !== "P2002") throw error;
+    }
+
+    const { count } = await prisma.rides.updateMany({
+        where: { rideId: ride.rideId, userId: ride.userId, status: rideStatus.unassigned },
+        data: ride
+    });
+
+    return count > 0;
 }
 
 async function markUnassigned(rideId: string) {
