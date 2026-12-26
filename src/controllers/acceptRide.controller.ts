@@ -26,7 +26,12 @@ async function handleAcceptRide(req: Request, res: Response) {
             }
         });
 
-        if (count === 0) {
+        // the same captain retrying: an earlier attempt may have stopped before the event was sent
+        const repeated = count === 0 && await prisma.rides.count({
+            where: { rideId: rideId, captainId: captainId, status: rideStatus.assigned }
+        }) > 0;
+
+        if (count === 0 && !repeated) {
             res.status(409).json({
                 message: "ride is no longer available!"
             });
