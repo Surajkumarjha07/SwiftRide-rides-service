@@ -379,11 +379,82 @@ async function handleUnassignRide(req, res) {
 }
 var unassignRide_controller_default = handleUnassignRide;
 
+// src/controllers/paymentDetails.controller.ts
+import { paymentStatus as paymentStatus2, rideStatus as rideStatus6 } from "@prisma/client";
+async function handlePaymentDetails(req, res) {
+  try {
+    const { rideId, userId } = req.body ?? {};
+    if (!rideId || !userId) {
+      res.status(400).json({
+        message: "rideId or userId is missing!"
+      });
+      return;
+    }
+    const ride = await database_default.rides.findUnique({ where: { rideId } });
+    if (!ride || ride.userId !== userId) {
+      res.status(404).json({
+        message: "ride not found!"
+      });
+      return;
+    }
+    if (ride.status !== rideStatus6.assigned || ride.payment_status === paymentStatus2.success || !ride.captainId || !ride.fare) {
+      res.status(409).json({
+        message: "this ride cannot be paid for!"
+      });
+      return;
+    }
+    res.status(200).json({ fare: ride.fare, captainId: ride.captainId });
+  } catch (error) {
+    console.log("error in fetching payment details: ", error.message);
+    res.status(500).json({
+      message: "Could not fetch the ride!"
+    });
+  }
+}
+var paymentDetails_controller_default = handlePaymentDetails;
+
+// src/controllers/completeRide.controller.ts
+import { paymentStatus as paymentStatus3, rideStatus as rideStatus7 } from "@prisma/client";
+async function handleCompleteRide(req, res) {
+  try {
+    const { rideId, captainId } = req.body ?? {};
+    if (!rideId || !captainId) {
+      res.status(400).json({
+        message: "rideId or captainId is missing!"
+      });
+      return;
+    }
+    const ride = await database_default.rides.findUnique({ where: { rideId } });
+    if (!ride || ride.captainId !== captainId) {
+      res.status(403).json({
+        message: "this ride is not assigned to you!"
+      });
+      return;
+    }
+    const paid = ride.payment_status === paymentStatus3.success;
+    if (ride.status !== rideStatus7.assigned && !paid) {
+      res.status(409).json({
+        message: "this ride cannot be completed!"
+      });
+      return;
+    }
+    res.status(200).json({ paid, rideData: ride });
+  } catch (error) {
+    console.log("error in completing ride: ", error.message);
+    res.status(500).json({
+      message: "Could not complete the ride!"
+    });
+  }
+}
+var completeRide_controller_default = handleCompleteRide;
+
 // src/routes/internal.routes.ts
 var router = Router();
 router.post("/rides", createRide_controller_default);
 router.post("/rides/accept", acceptRide_controller_default);
 router.post("/rides/unassign", unassignRide_controller_default);
+router.post("/rides/payment-details", paymentDetails_controller_default);
+router.post("/rides/complete", completeRide_controller_default);
 var internal_routes_default = router;
 
 // src/index.ts
